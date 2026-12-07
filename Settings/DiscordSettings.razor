@@ -11,6 +11,14 @@
             <MudText Typo="Typo.body2">@AccountStatus.Text(Instance.Session)</MudText>
         </MudStack>
     }
+    else if (Instance.Session.State is DiscordState.Connecting or DiscordState.Stopped && Instance.Session.HasSavedToken)
+    {
+        @* Conta já autorizada, só (re)conectando: não é caso de mandar configurar. *@
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Info" />
+            <MudText Typo="Typo.body2">Conectando ao Discord...</MudText>
+        </MudStack>
+    }
     else
     {
         <MudAlert Severity="@AccountStatus.StateSeverity(Instance.Session)" Dense="true" Variant="Variant.Outlined">

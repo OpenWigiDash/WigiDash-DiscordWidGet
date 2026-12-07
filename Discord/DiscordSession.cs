@@ -79,7 +79,20 @@ public sealed class DiscordSession
         _pipePrefix = pipePrefix;
     }
 
-    public static DiscordSession Shared { get; } = new(AccountStore.Default, TimeProvider.System);
+    /// <summary>
+    /// A do plugin. Segura a conexão por um tempo depois que o último widget sai: trocar de página no aparelho,
+    /// salvar as opções de um widget ou a tela passar para outra sessão do Windows recriam os widgets, e sem
+    /// essa folga cada vez virava uma reconexão (com "Conectando..." e o aviso de configurar a conta na tela).
+    /// </summary>
+    public static DiscordSession Shared { get; } = new(AccountStore.Default, TimeProvider.System)
+    {
+        ReleaseGrace = TimeSpan.FromSeconds(30),
+    };
+
+    /// <summary>Quanto a conexão continua aberta depois que o último <see cref="Acquire"/> é solto.</summary>
+    public TimeSpan ReleaseGrace { get; init; } = TimeSpan.Zero;
+
+    private ITimer? _releaseTimer;
 
     public DiscordState State { get; private set; } = DiscordState.Stopped;
 
@@ -141,7 +154,10 @@ public sealed class DiscordSession
     {
         lock (_lock)
         {
-            if (_leases++ == 0)
+            // Voltou alguém dentro da folga: a conexão que estava para fechar continua.
+            _releaseTimer?.Dispose();
+            _releaseTimer = null;
+            if (_leases++ == 0 && _runCts is null)
             {
                 _runCts = new CancellationTokenSource();
                 var token = _runCts.Token;
@@ -160,13 +176,32 @@ public sealed class DiscordSession
     {
         lock (_lock)
         {
-            if (--_leases == 0)
-            {
-                _runCts?.Cancel();
-                _runCts?.Dispose();
-                _runCts = null;
-            }
+            if (--_leases != 0)
+                return;
+            if (ReleaseGrace <= TimeSpan.Zero)
+                Stop();
+            else
+                _releaseTimer = _time.CreateTimer(_ => StopIfIdle(), null, ReleaseGrace, Timeout.InfiniteTimeSpan);
         }
+    }
+
+    private void StopIfIdle()
+    {
+        lock (_lock)
+        {
+            _releaseTimer?.Dispose();
+            _releaseTimer = null;
+            if (_leases == 0)
+                Stop();
+        }
+    }
+
+    // Chamado com _lock.
+    private void Stop()
+    {
+        _runCts?.Cancel();
+        _runCts?.Dispose();
+        _runCts = null;
     }
 
     /// <summary>Pede o popup de autorização no Discord (botão na tela de configurações ou toque no widget).</summary>

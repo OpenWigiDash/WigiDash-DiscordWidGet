@@ -77,6 +77,35 @@ public sealed class SessionTests : IDisposable
     }
 
     [Fact]
+    public async Task Soltar_e_pegar_de_novo_dentro_da_folga_nao_reconecta()
+    {
+        await using var discord = new FakeDiscord();
+        discord.Handler = (cmd, _) => cmd == "GET_VOICE_SETTINGS" ? Json.VoiceSettings(mute: false) : new JsonObject();
+        var session = new DiscordSession(NewStore(ValidToken()), TimeProvider.System, discord.Prefix)
+        {
+            ReleaseGrace = TimeSpan.FromSeconds(2),
+        };
+
+        var first = session.Acquire();
+        await FakeDiscord.WaitUntilAsync(() => session.State == DiscordState.Ready);
+        var states = new List<DiscordState>();
+        session.Changed += () => { lock (states) states.Add(session.State); };
+
+        // O widget foi recriado (troca de página, opções salvas): solta e pega de novo na hora.
+        first.Dispose();
+        using (session.Acquire())
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            Assert.Equal(DiscordState.Ready, session.State);
+            lock (states)
+                Assert.DoesNotContain(states, s => s != DiscordState.Ready);
+        }
+
+        // Sem ninguém depois da folga, fecha.
+        await FakeDiscord.WaitUntilAsync(() => session.State == DiscordState.Stopped, 10000);
+    }
+
+    [Fact]
     public async Task Invalid_scope_pede_um_app_proprio_e_trocar_o_app_limpa_o_aviso()
     {
         await using var discord = new FakeDiscord();
