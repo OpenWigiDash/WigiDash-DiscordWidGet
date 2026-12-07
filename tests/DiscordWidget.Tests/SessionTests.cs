@@ -77,6 +77,28 @@ public sealed class SessionTests : IDisposable
     }
 
     [Fact]
+    public async Task Invalid_scope_pede_um_app_proprio_e_trocar_o_app_limpa_o_aviso()
+    {
+        await using var discord = new FakeDiscord();
+        discord.Handler = (cmd, _) => cmd == "AUTHORIZE"
+            ? throw new FakeError(5000, "OAuth2 Error: invalid_scope: The requested scope is invalid, unknown, or malformed.")
+            : new JsonObject();
+        var session = new DiscordSession(NewStore(), TimeProvider.System, discord.Prefix);
+        using var lease = session.Acquire();
+
+        await FakeDiscord.WaitUntilAsync(() => session.State == DiscordState.NeedsAuthorization);
+        Assert.True(session.UsesDefaultApp);
+        session.RequestAuthorization();
+
+        await FakeDiscord.WaitUntilAsync(() => session.NeedsOwnApp);
+        Assert.Equal(DiscordSession.InvalidScopeMessage(defaultApp: true), session.Message);
+
+        session.SetClientId("123456789012345678");
+        Assert.False(session.NeedsOwnApp);
+        Assert.False(session.UsesDefaultApp);
+    }
+
+    [Fact]
     public async Task Sem_token_espera_o_pedido_e_manda_AUTHORIZE_com_PKCE_e_os_10_scopes()
     {
         await using var discord = new FakeDiscord();

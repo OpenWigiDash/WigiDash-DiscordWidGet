@@ -84,6 +84,15 @@ public sealed class DiscordSession
     /// <summary>Detalhe do estado para mostrar (erro, motivo da recusa).</summary>
     public string? Message { get; private set; }
 
+    /// <summary>
+    /// O Discord recusou os scopes rpc.* para esta conta (invalid_scope): ela não é dona nem tester do app.
+    /// O caminho é a pessoa usar um app dela; a página do plugin abre o passo a passo.
+    /// </summary>
+    public bool NeedsOwnApp { get; private set; }
+
+    /// <summary>Está no app do plugin (o padrão), não num app da própria pessoa.</summary>
+    public bool UsesDefaultApp => _store.ClientId == AccountStore.DefaultClientId;
+
     /// <summary>Nome de quem está logado no Discord (do READY).</summary>
     public string? UserName { get; private set; }
 
@@ -175,6 +184,8 @@ public sealed class DiscordSession
         if (clientId.Length == 0 || clientId == _store.ClientId)
             return;
         _store.ClientId = clientId;
+        NeedsOwnApp = false;
+        Message = null;
         Reconnect();
     }
 
@@ -710,16 +721,30 @@ public sealed class DiscordSession
             {
                 var token = await DiscordAuth.AuthorizeAsync(rpc, clientId, _time, ct).ConfigureAwait(false);
                 _store.SaveToken(token);
+                NeedsOwnApp = false;
                 _logger.LogInformation("Discord: autorizado (scopes: {Scope})", token.Scope);
                 return token;
             }
             catch (Exception ex) when (ex is DiscordRpcException or DiscordAuthException or TimeoutException)
             {
                 _logger.LogWarning("Discord: autorização não concluída: {Message}", ex.Message);
-                Message = ex is TimeoutException ? "Ninguém clicou em Autorizar a tempo." : ex.Message;
+                NeedsOwnApp = IsInvalidScope(ex);
+                Message = ex is TimeoutException ? "Ninguém clicou em Autorizar a tempo."
+                    : NeedsOwnApp ? InvalidScopeMessage(UsesDefaultApp)
+                    : ex.Message;
             }
         }
     }
+
+    // "OAuth2 Error: invalid_scope: The requested scope is invalid, unknown, or malformed."
+    private static bool IsInvalidScope(Exception ex) =>
+        ex is DiscordRpcException && ex.Message.Contains("invalid_scope", StringComparison.OrdinalIgnoreCase);
+
+    internal static string InvalidScopeMessage(bool defaultApp) => defaultApp
+        ? "O Discord só libera o controle de voz do app do plugin para quem foi convidado para ele. " +
+          "Crie o seu app no Discord (passo a passo em \"App do Developer Portal\", logo abaixo): leva uns 2 minutos."
+        : "Esta conta do Discord não é dona nem tester deste app. Use um app criado nesta conta " +
+          "(passo a passo logo abaixo) ou peça ao dono para te adicionar em App Testers.";
 
     private async Task<DiscordToken?> TryRefreshAsync(string clientId, DiscordToken token, CancellationToken ct)
     {
