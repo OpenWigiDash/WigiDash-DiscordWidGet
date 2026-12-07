@@ -145,8 +145,11 @@ public sealed record VolumeOptions
     public int Step { get; init; } = 10;
     public int Value { get; init; } = 100;
 
-    /// <summary>Deixa a saída passar de 100% (o Discord vai até 200%). Desligado, para em 100%.</summary>
-    public bool AllowBoost { get; init; }
+    /// <summary>
+    /// Deixa a saída passar de 100% (o Discord vai até 200%). Desligado, para em 100%. <c>null</c> é "ainda não
+    /// escolhido": se o Discord já está acima de 100% (a pessoa usa assim), o widget liga sozinho no primeiro toque.
+    /// </summary>
+    public bool? AllowBoost { get; init; }
 }
 
 /// <summary>Volume de entrada ou saída do Discord (SET_VOICE_SETTINGS volume).</summary>
@@ -165,7 +168,12 @@ public sealed class VolumeControlWidget : DiscordWidgetBase
 public sealed class VolumeControlInstance(IWidgetContext context) : DiscordOptionsInstance<VolumeOptions>(context)
 {
     private bool IsInput => Options.Side == AudioSide.Input;
-    private int Max => IsInput || !Options.AllowBoost ? 100 : 200;
+    private int Max => IsInput || !BoostEnabled ? 100 : 200;
+
+    /// <summary>A saída pode passar de 100%: escolhido nas opções, ou ainda sem escolha e o Discord já acima de 100%.</summary>
+    public bool BoostEnabled => Options.AllowBoost ?? CurrentOutput > 100;
+
+    private double CurrentOutput => VolumeScale.ToPercent(Session.Voice?.Output.Volume ?? 0);
 
     protected override string Glyph => IsInput ? Glyphs.Microphone : Glyphs.Volume;
     protected override string Label => IsInput ? "Volume do microfone" : "Volume de saída";
@@ -179,7 +187,7 @@ public sealed class VolumeControlInstance(IWidgetContext context) : DiscordOptio
         return new ButtonVisual(Glyph, $"{Math.Round(volume)}%")
         {
             Detail = Options.Action == VolumeAction.Set ? $"{Label}: {Options.Value}%" : Label,
-            Level = volume / Max,
+            Level = Math.Min(1, volume / Max),
             Hints = Options.Action == VolumeAction.Set ? AdjustHints.None : VolumeTouch.Hints,
         };
     }
@@ -189,6 +197,9 @@ public sealed class VolumeControlInstance(IWidgetContext context) : DiscordOptio
         if (Session.Voice is not { } voice)
             return;
         var current = VolumeScale.ToPercent(IsInput ? voice.Input.Volume : voice.Output.Volume);
+        // Widget novo com o Discord já acima de 100%: a pessoa usa a saída assim, então fica valendo o "até 200%".
+        if (!IsInput && Options.AllowBoost is null && current > 100)
+            await SaveOptionsAsync(Options with { AllowBoost = true }).ConfigureAwait(false);
         double target;
         if (Options.Action == VolumeAction.Set && touch.Kind == TouchKind.Tap)
             target = Options.Value;

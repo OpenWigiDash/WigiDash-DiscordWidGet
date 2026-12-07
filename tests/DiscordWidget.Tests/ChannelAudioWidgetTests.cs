@@ -342,6 +342,20 @@ public sealed class ChannelAudioWidgetTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Volume_novo_com_o_Discord_acima_de_100_deixa_aumentar()
+    {
+        _outputVolume = VolumeScale.ToAmplitude(140);
+        await using var widget = await CreateAsync<VolumeControlInstance>(new VolumeControlWidget(), WidgetSize.Wide);
+        Assert.True(widget.BoostEnabled);
+        Assert.Equal(0.7, widget.CurrentVisual().Level!.Value, 2);
+
+        await Tap(widget, x: TileFrame.Default.ContentSize(WidgetSize.Wide.CellSpan).Width - 10);
+
+        Assert.Equal(150, Pct(_outputVolume));
+        Assert.True(widget.Options.AllowBoost); // ficou salvo: abaixar de 100% não tira mais o "até 200%"
+    }
+
+    [Fact]
     public async Task Volume_definir_usa_o_valor_e_respeita_o_limite()
     {
         await using var widget = await CreateAsync<VolumeControlInstance>(new VolumeControlWidget());
