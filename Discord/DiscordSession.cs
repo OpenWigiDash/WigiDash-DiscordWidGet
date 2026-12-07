@@ -14,6 +14,8 @@ public enum DiscordState
     Connecting,
     /// <summary>Nenhum pipe discord-ipc respondeu.</summary>
     DiscordNotRunning,
+    /// <summary>Só há Discord aberto em outra conta do Windows; o pipe dele nega acesso a esta.</summary>
+    DiscordOtherUser,
     /// <summary>Conectado, mas sem token: falta a pessoa autorizar (tela de configurações ou toque no widget).</summary>
     NeedsAuthorization,
     /// <summary>Popup aberto no Discord, esperando o clique em Autorizar.</summary>
@@ -606,6 +608,11 @@ public sealed class DiscordSession
             catch (DiscordNotRunningException)
             {
                 SetState(DiscordState.DiscordNotRunning);
+                retry = NotRunningRetry;
+            }
+            catch (DiscordOtherUserException)
+            {
+                SetState(DiscordState.DiscordOtherUser);
                 retry = NotRunningRetry;
             }
             catch (Exception ex)

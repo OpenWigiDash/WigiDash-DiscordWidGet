@@ -1,3 +1,6 @@
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json.Nodes;
 using WigiDash.DiscordWidget.Discord;
 
@@ -81,5 +84,20 @@ public sealed class RpcTests
     {
         await Assert.ThrowsAsync<DiscordNotRunningException>(
             () => RpcClient.ConnectAsync("123", CancellationToken.None, $"ninguem-{Guid.NewGuid():N}-"));
+    }
+
+    [Fact]
+    public async Task Pipe_de_outro_usuario_lanca_DiscordOtherUser()
+    {
+        // O pipe só libera o SYSTEM: para este processo é como o Discord de outra conta do Windows.
+        var prefix = $"wigidash-test-{Guid.NewGuid():N}-";
+        var security = new PipeSecurity();
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            PipeAccessRights.FullControl, AccessControlType.Allow));
+        await using var other = NamedPipeServerStreamAcl.Create(prefix + "0", PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
+
+        await Assert.ThrowsAsync<DiscordOtherUserException>(
+            () => RpcClient.ConnectAsync("123", CancellationToken.None, prefix));
     }
 }

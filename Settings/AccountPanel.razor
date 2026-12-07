@@ -20,7 +20,7 @@
                 Autorizar no Discord
             </MudButton>
         }
-        @if (Session.State is DiscordState.Failed or DiscordState.DiscordNotRunning)
+        @if (Session.State is DiscordState.Failed or DiscordState.DiscordNotRunning or DiscordState.DiscordOtherUser)
         {
             <MudButton Variant="Variant.Outlined" OnClick="Session.Reconnect">Tentar de novo</MudButton>
         }

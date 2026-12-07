@@ -10,6 +10,7 @@ internal static class AccountStatus
     {
         DiscordState.Ready => $"Conectado como {session.UserName}",
         DiscordState.DiscordNotRunning => "O Discord não está aberto neste PC",
+        DiscordState.DiscordOtherUser => "O Discord aberto é de outro usuário do Windows; feche o Discord dele e abra nesta conta",
         DiscordState.NeedsAuthorization => $"Discord aberto ({session.UserName}), falta autorizar",
         DiscordState.Authorizing => "Clique em Autorizar na janela do Discord",
         DiscordState.Failed => "Erro na conexão; tentando de novo",
