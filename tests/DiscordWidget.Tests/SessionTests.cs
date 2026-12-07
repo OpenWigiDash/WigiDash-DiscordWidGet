@@ -76,6 +76,30 @@ public sealed class SessionTests : IDisposable
         Assert.True((bool)set["args"]!["mute"]!);
     }
 
+    [Theory]
+    [InlineData("""{"user":{"premium_type":0}}""", false)]
+    [InlineData("""{"user":{"premium_type":2}}""", true)]
+    [InlineData("""{"user":{"username":"x"}}""", null)]
+    public void Nitro_vem_do_premium_type(string json, bool? expected)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal(expected, DiscordSession.ReadNitro(doc.RootElement));
+    }
+
+    [Fact]
+    public void Sem_Nitro_som_de_servidor_so_toca_na_call_dele()
+    {
+        var padrao = new SoundboardSound("1", "Quack", "0", null);
+        var doServidor = new SoundboardSound("2", "Grito", "g1", null);
+
+        Assert.True(padrao.CanPlayIn("g2", hasNitro: false));
+        Assert.True(doServidor.CanPlayIn("g1", hasNitro: false));
+        Assert.False(doServidor.CanPlayIn("g2", hasNitro: false));
+        Assert.False(doServidor.CanPlayIn(null, hasNitro: false));
+        Assert.True(doServidor.CanPlayIn("g2", hasNitro: true));
+        Assert.True(doServidor.CanPlayIn("g2", hasNitro: null));
+    }
+
     [Fact]
     public async Task Soltar_e_pegar_de_novo_dentro_da_folga_nao_reconecta()
     {

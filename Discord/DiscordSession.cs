@@ -116,6 +116,12 @@ public sealed class DiscordSession
     /// <summary>A call em que você está; <c>null</c> fora de call.</summary>
     public VoiceChannelInfo? VoiceChannel { get; private set; }
 
+    /// <summary>
+    /// A conta tem Nitro (premium_type do usuário no AUTHENTICATE ou no READY); <c>null</c> quando o Discord não
+    /// disse. Sem Nitro, som do soundboard de um servidor só toca em call desse servidor.
+    /// </summary>
+    public bool? HasNitro { get; private set; }
+
     /// <summary>Câmera ligada na call. <c>null</c> até o primeiro VIDEO_STATE_UPDATE.</summary>
     public bool? VideoActive { get; private set; }
 
@@ -730,7 +736,8 @@ public sealed class DiscordSession
 
             try
             {
-                await DiscordAuth.AuthenticateAsync(rpc, token, ct).ConfigureAwait(false);
+                var auth = await DiscordAuth.AuthenticateAsync(rpc, token, ct).ConfigureAwait(false);
+                HasNitro = ReadNitro(auth) ?? ReadNitro(rpc.Ready);
                 return;
             }
             catch (DiscordRpcException ex)
@@ -876,6 +883,14 @@ public sealed class DiscordSession
             _logger.LogWarning(ex, "Discord: erro avisando os widgets");
         }
     }
+
+    // premium_type: 0 sem Nitro; 1, 2 e 3 são os tipos de Nitro.
+    internal static bool? ReadNitro(JsonElement data) =>
+        data.ValueKind == JsonValueKind.Object && data.TryGetProperty("user", out var user)
+        && user.ValueKind == JsonValueKind.Object && user.TryGetProperty("premium_type", out var premium)
+        && premium.ValueKind == JsonValueKind.Number
+            ? premium.GetInt32() != 0
+            : null;
 
     private static string? ReadUserName(JsonElement ready)
     {
