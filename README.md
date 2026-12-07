@@ -56,14 +56,27 @@ O token fica criptografado (DPAPI, só o seu usuário do Windows lê) em
 
 ## Configuração do app no Discord
 
-O plugin usa um app do [Developer Portal](https://discord.com/developers/applications). Os scopes `rpc.*`
-só são liberados para o dono do app e para quem está no time dele.
+O plugin usa um app do [Developer Portal](https://discord.com/developers/applications). O Discord só libera os
+scopes `rpc.*` (controle de voz, câmera, notificações) de um app sem aprovação para o dono do app e para as
+contas que ele convidar como tester. Por isso cada pessoa usa um app dela:
 
-1. Crie um app (ou use um que já seja seu).
+1. No [Developer Portal](https://discord.com/developers/applications), entre com a conta do Discord que vai usar
+   o plugin e clique em **New Application**.
 2. Na aba **OAuth2**, ligue **Public Client** e salve.
-3. No OpenWigiDash, abra **Loja de plugins > Instalados > Discord > Configurar** (ou o botão **Configurar a conta**
-   na tela de qualquer widget do Discord), expanda **App do Developer Portal** e cole o Client ID.
+3. No OpenWigiDash, abra **Loja de plugins > Instalados > Discord > Configurações**, expanda **App do Developer
+   Portal**, cole o Client ID e clique em **Salvar e conectar**. O mesmo passo a passo aparece ali, e abre
+   sozinho quando o Discord recusa o app (`invalid_scope`).
 4. Clique em **Autorizar no Discord** (ou toque no widget) e confirme no popup.
+
+Para deixar outra pessoa usar o seu app: no Developer Portal, abra o app > **App Testers**, convide a conta do
+Discord dela e peça para ela aceitar o convite.
+
+### Duas contas do Windows ao mesmo tempo
+
+O canal local do Discord (`\\.\pipe\discord-ipc-0`) vale para a máquina inteira e fica com o Discord que abriu
+primeiro. O Discord de uma segunda conta do Windows não cria outro canal, então o plugin dessa conta mostra
+"O Discord aberto é de outro usuário do Windows". Para usar na segunda conta, feche o Discord da primeira
+(Sair do Discord, no ícone perto do relógio) e reabra o da segunda.
 
 A conta vale para todos os widgets do Discord: fica uma vez só na página do plugin, e a tela de cada widget só
 mostra o estado dela e avisa quando falta configurar.

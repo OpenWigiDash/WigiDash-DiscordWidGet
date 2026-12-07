@@ -31,18 +31,50 @@
     </MudStack>
 
     <MudExpansionPanels Class="mt-3" Elevation="0">
-        <MudExpansionPanel Text="App do Developer Portal">
+        <MudExpansionPanel Text="App do Developer Portal" @bind-Expanded="_appExpanded">
             <MudStack Spacing="2">
                 <MudText Typo="Typo.body2">
-                    O plugin fala com o Discord aberto no PC, pelo pipe local, usando um app do
-                    <MudLink Href="https://discord.com/developers/applications" Target="_blank">Developer Portal</MudLink>.
-                    O app precisa estar com <b>Public Client</b> ligado (aba OAuth2) e você precisa ser dono do app
-                    ou estar no time dele.
+                    O Discord só deixa um programa controlar a voz (mutar, ensurdecer, ver quem fala) se a conta for dona
+                    do app usado por ele, ou tester convidada pelo dono. Com um app seu, isso fica liberado para a sua conta,
+                    sem depender de ninguém. É de graça e leva uns 2 minutos, uma vez só.
                 </MudText>
+                @if (Session.UsesDefaultApp)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true">
+                        Agora o plugin está no app padrão dele, que só funciona para quem foi convidado.
+                    </MudAlert>
+                }
+
+                <MudText Typo="Typo.subtitle2">Criar o seu app</MudText>
+                <ol class="mb-0" style="padding-left: 1.25rem">
+                    <li>
+                        Abra o <MudLink Href="@PortalUrl" Target="_blank">Developer Portal do Discord</MudLink>
+                        e entre com a mesma conta do Discord aberto neste PC.
+                    </li>
+                    <li>Clique em <b>New Application</b>, dê um nome (ex.: "Meu WigiDash"), aceite os termos e clique em <b>Create</b>.</li>
+                    <li>No menu da esquerda, abra <b>OAuth2</b>, ligue <b>Public Client</b> e clique em <b>Save Changes</b>.</li>
+                    <li>Na mesma página, copie o <b>Client ID</b> e cole aqui embaixo.</li>
+                </ol>
+
                 <MudStack Row="true" AlignItems="AlignItems.Center">
-                    <MudTextField T="string" @bind-Value="_clientId" Label="Client ID" Variant="Variant.Outlined" Style="min-width: 260px" />
-                    <MudButton Variant="Variant.Outlined" Disabled="@(_clientId == Session.ClientId)" OnClick="SaveClientId">Salvar</MudButton>
+                    <MudTextField T="string" @bind-Value="_clientId" Label="Client ID" Variant="Variant.Outlined"
+                                  Immediate="true" Error="@(!ClientIdLooksValid && _clientId.Trim().Length > 0)"
+                                  ErrorText="O Client ID tem só números (17 a 20 dígitos)." Style="min-width: 260px" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                               Disabled="@(!ClientIdLooksValid || _clientId.Trim() == Session.ClientId)" OnClick="SaveClientId">
+                        Salvar e conectar
+                    </MudButton>
                 </MudStack>
+                <MudText Typo="Typo.caption">
+                    Depois de salvar, clique em <b>Autorizar no Discord</b> e confirme na janela do Discord.
+                    Se aparecer erro de "Public Client", volte ao passo 3.
+                </MudText>
+                @if (!Session.UsesDefaultApp)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Secondary" OnClick="UseDefaultApp">
+                        Voltar para o app padrão do plugin
+                    </MudButton>
+                }
             </MudStack>
         </MudExpansionPanel>
     </MudExpansionPanels>
@@ -52,7 +84,20 @@
     [Parameter, EditorRequired]
     public DiscordSession Session { get; set; } = default!;
 
+    private const string PortalUrl = "https://discord.com/developers/applications";
+
     private string _clientId = string.Empty;
+    private bool _appExpanded;
+
+    // Snowflake do Discord: só dígitos, 17 a 20.
+    private bool ClientIdLooksValid
+    {
+        get
+        {
+            var id = _clientId.Trim();
+            return id.Length is >= 17 and <= 20 && id.All(char.IsAsciiDigit);
+        }
+    }
 
     private string StateText => AccountStatus.Text(Session);
 
@@ -61,12 +106,25 @@
     protected override void OnInitialized()
     {
         _clientId = Session.ClientId;
+        _appExpanded = Session.NeedsOwnApp;
         Session.Changed += OnChanged;
     }
 
     private void SaveClientId() => Session.SetClientId(_clientId);
 
-    private void OnChanged() => InvokeAsync(StateHasChanged);
+    private void UseDefaultApp()
+    {
+        _clientId = AccountStore.DefaultClientId;
+        Session.SetClientId(_clientId);
+    }
+
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        // O Discord recusou o app para esta conta: abre o passo a passo.
+        if (Session.NeedsOwnApp)
+            _appExpanded = true;
+        StateHasChanged();
+    });
 
     public void Dispose() => Session.Changed -= OnChanged;
 }
