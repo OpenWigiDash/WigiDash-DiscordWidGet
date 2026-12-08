@@ -134,6 +134,7 @@ public abstract class DiscordButtonInstance : IWidgetInstance
             DiscordState.Ready => null,
             DiscordState.DiscordNotRunning => "Discord fechado",
             DiscordState.DiscordOtherUser => "Discord de outra conta",
+            DiscordState.DiscordWithoutPipe => "Reinicie o Discord",
             DiscordState.NeedsAuthorization => "Toque para autorizar",
             DiscordState.Authorizing => "Autorize no Discord",
             DiscordState.Failed => "Erro de conexão",
