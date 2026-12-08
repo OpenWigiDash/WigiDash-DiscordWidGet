@@ -8,6 +8,13 @@
         <MudIcon Icon="@Icons.Material.Filled.Circle" Color="@StateColor" Size="Size.Small" />
         <MudText Typo="Typo.body1">@StateText</MudText>
     </MudStack>
+    @if (Session.State is DiscordState.DiscordWithoutPipe)
+    {
+        <MudText Typo="Typo.caption" Color="Color.Secondary">
+            O Discord só cria o canal do plugin ao abrir. Se ele abriu enquanto o Discord de outra conta do Windows estava
+            aberto, fica sem canal mesmo depois que o outro fecha. Reiniciar resolve (uma call em andamento cai).
+        </MudText>
+    }
     @if (!string.IsNullOrEmpty(Session.Message))
     {
         <MudText Typo="Typo.caption" Color="Color.Warning">@Session.Message</MudText>
@@ -20,7 +27,15 @@
                 Autorizar no Discord
             </MudButton>
         }
-        @if (Session.State is DiscordState.Failed or DiscordState.DiscordNotRunning or DiscordState.DiscordOtherUser)
+        @if (Session.State is DiscordState.DiscordWithoutPipe
+             || (Session.State is DiscordState.DiscordOtherUser && Session.IsDiscordRunningHere))
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_restarting" OnClick="RestartDiscord">
+                @(_restarting ? "Reiniciando..." : "Reiniciar o Discord")
+            </MudButton>
+        }
+        @if (Session.State is DiscordState.Failed or DiscordState.DiscordNotRunning or DiscordState.DiscordOtherUser
+             or DiscordState.DiscordWithoutPipe)
         {
             <MudButton Variant="Variant.Outlined" OnClick="Session.Reconnect">Tentar de novo</MudButton>
         }
@@ -87,6 +102,7 @@
     private const string PortalUrl = "https://discord.com/developers/applications";
 
     private string _clientId = string.Empty;
+    private bool _restarting;
     private bool _appExpanded;
 
     // Snowflake do Discord: só dígitos, 17 a 20.
@@ -111,6 +127,19 @@
     }
 
     private void SaveClientId() => Session.SetClientId(_clientId);
+
+    private async Task RestartDiscord()
+    {
+        _restarting = true;
+        try
+        {
+            await Session.RestartDiscordAsync();
+        }
+        finally
+        {
+            _restarting = false;
+        }
+    }
 
     private void UseDefaultApp()
     {

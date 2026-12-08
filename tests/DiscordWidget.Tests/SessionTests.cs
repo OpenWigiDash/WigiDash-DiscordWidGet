@@ -101,6 +101,22 @@ public sealed class SessionTests : IDisposable
     }
 
     [Fact]
+    public async Task Sem_pipe_com_Discord_aberto_aqui_pede_para_reiniciar_e_reinicia()
+    {
+        var restarts = 0;
+        var session = new DiscordSession(NewStore(), TimeProvider.System, $"ninguem-{Guid.NewGuid():N}-")
+        {
+            DiscordRunningHere = () => true,
+            DiscordRestarter = _ => { restarts++; return Task.FromResult(true); },
+        };
+        using var lease = session.Acquire();
+
+        await FakeDiscord.WaitUntilAsync(() => session.State == DiscordState.DiscordWithoutPipe, 10000);
+        Assert.True(await session.RestartDiscordAsync());
+        Assert.Equal(1, restarts);
+    }
+
+    [Fact]
     public async Task Soltar_e_pegar_de_novo_dentro_da_folga_nao_reconecta()
     {
         await using var discord = new FakeDiscord();

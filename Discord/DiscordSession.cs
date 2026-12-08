@@ -16,6 +16,11 @@ public enum DiscordState
     DiscordNotRunning,
     /// <summary>Só há Discord aberto em outra conta do Windows; o pipe dele nega acesso a esta.</summary>
     DiscordOtherUser,
+    /// <summary>
+    /// O Discord desta conta está aberto, mas sem pipe: abriu enquanto o de outra conta do Windows tinha o pipe,
+    /// e o Discord só cria o pipe ao abrir. Precisa reiniciar o Discord.
+    /// </summary>
+    DiscordWithoutPipe,
     /// <summary>Conectado, mas sem token: falta a pessoa autorizar (tela de configurações ou toque no widget).</summary>
     NeedsAuthorization,
     /// <summary>Popup aberto no Discord, esperando o clique em Autorizar.</summary>
@@ -87,7 +92,15 @@ public sealed class DiscordSession
     public static DiscordSession Shared { get; } = new(AccountStore.Default, TimeProvider.System)
     {
         ReleaseGrace = TimeSpan.FromSeconds(30),
+        DiscordRunningHere = DiscordProcess.IsRunningInThisSession,
+        DiscordRestarter = DiscordProcess.RestartAsync,
     };
+
+    /// <summary>Há um Discord aberto nesta sessão do Windows. Os testes trocam para não olhar os processos de verdade.</summary>
+    public Func<bool> DiscordRunningHere { get; init; } = () => false;
+
+    /// <summary>Fecha e abre de novo o Discord desta conta. Os testes trocam.</summary>
+    public Func<CancellationToken, Task<bool>> DiscordRestarter { get; init; } = _ => Task.FromResult(false);
 
     /// <summary>Quanto a conexão continua aberta depois que o último <see cref="Acquire"/> é solto.</summary>
     public TimeSpan ReleaseGrace { get; init; } = TimeSpan.Zero;
@@ -231,6 +244,33 @@ public sealed class DiscordSession
         Message = null;
         Reconnect();
     }
+
+    /// <summary>
+    /// Reinicia o Discord desta conta (botão na página do plugin) para ele criar o pipe, e tenta conectar assim
+    /// que ele voltar. Devolve false se não havia Discord aberto aqui.
+    /// </summary>
+    public async Task<bool> RestartDiscordAsync(CancellationToken cancellationToken = default)
+    {
+        var restarted = await DiscordRestarter(cancellationToken).ConfigureAwait(false);
+        if (restarted)
+            Reconnect();
+        return restarted;
+    }
+
+    private bool RunningHere()
+    {
+        try
+        {
+            return DiscordRunningHere();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>O Discord desta conta está aberto agora (para a página do plugin mostrar o botão de reiniciar).</summary>
+    public bool IsDiscordRunningHere => RunningHere();
 
     /// <summary>Tenta conectar agora, sem esperar a próxima tentativa.</summary>
     public void Reconnect() => _connectionCts.Cancel();
@@ -659,7 +699,7 @@ public sealed class DiscordSession
             }
             catch (DiscordNotRunningException)
             {
-                SetState(DiscordState.DiscordNotRunning);
+                SetState(RunningHere() ? DiscordState.DiscordWithoutPipe : DiscordState.DiscordNotRunning);
                 retry = NotRunningRetry;
             }
             catch (DiscordOtherUserException)

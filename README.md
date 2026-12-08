@@ -77,6 +77,9 @@ O canal local do Discord (`\\.\pipe\discord-ipc-0`) vale para a máquina inteira
 primeiro. O Discord de uma segunda conta do Windows não cria outro canal, então o plugin dessa conta mostra
 "O Discord aberto é de outro usuário do Windows". Para usar na segunda conta, feche o Discord da primeira
 (Sair do Discord, no ícone perto do relógio) e reabra o da segunda.
+O Discord só cria o canal ao abrir: se o da segunda conta abriu enquanto o da primeira estava aberto, ele fica sem
+canal mesmo depois que o outro fecha. O plugin percebe isso ("O Discord está aberto, mas sem o canal do plugin") e
+mostra o botão **Reiniciar o Discord** na página do plugin.
 
 A conta vale para todos os widgets do Discord: fica uma vez só na página do plugin, e a tela de cada widget só
 mostra o estado dela e avisa quando falta configurar.
