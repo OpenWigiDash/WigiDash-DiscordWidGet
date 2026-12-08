@@ -32,6 +32,13 @@ public sealed record SoundboardSound(string Id, string Name, string? GuildId, st
 {
     public bool IsDefault => IsDefaultGuild(GuildId);
 
+    /// <summary>
+    /// Toca numa call do servidor <paramref name="callGuildId"/>: som padrão toca em qualquer call; som de servidor,
+    /// na call do próprio servidor, ou em qualquer uma com Nitro. Sem saber do Nitro, conta como tendo.
+    /// </summary>
+    public bool CanPlayIn(string? callGuildId, bool? hasNitro) =>
+        IsDefault || hasNitro != false || GuildId == callGuildId;
+
     /// <summary>Imagem colorida do emoji do som: o emoji do servidor no CDN do Discord ou o Twemoji do unicode.</summary>
     public string? EmojiImageUrl => EmojiUrl(Emoji, EmojiId);
 

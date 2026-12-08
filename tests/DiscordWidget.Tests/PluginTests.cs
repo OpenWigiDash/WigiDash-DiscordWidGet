@@ -151,6 +151,8 @@ public sealed class PluginTests
         {
             bitmap.UnlockBits(data);
         }
+        // A pasta das prévias pode ainda não existir: a ordem dos testes não é fixa.
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         bitmap.Save(path, ImageFormat.Png);
     }
 }

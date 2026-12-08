@@ -1,4 +1,6 @@
-@* Som do widget Soundboard, com busca (a lista do Discord pode ser grande). *@
+@* Som do widget Soundboard. Quem está em dezenas de servidores vê centenas de sons: a lista filtra por servidor,
+   põe primeiro os que tocam agora (padrão do Discord e do servidor da call) e, sem Nitro, apaga os de outros
+   servidores, que só tocam numa call do próprio servidor. *@
 <MudStack Spacing="2">
     @if (Instance.Session.State != DiscordState.Ready)
     {
@@ -6,18 +8,44 @@
     }
     else
     {
-        <MudTextField T="string" @bind-Value="_search" Immediate="true" Label="Buscar som" Variant="Variant.Outlined"
-                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Style="max-width: 320px" />
+        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+            <MudTextField T="string" @bind-Value="_search" Immediate="true" Label="Buscar som" Variant="Variant.Outlined"
+                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Style="max-width: 260px" />
+            <MudSelect T="string" @bind-Value="_source" Label="De onde" Variant="Variant.Outlined" Style="max-width: 260px">
+                <MudSelectItem T="string" Value="@AllSources">Todos (@_sounds.Count)</MudSelectItem>
+                <MudSelectItem T="string" Value="@DefaultSource">Sons padrão do Discord (@_sounds.Count(s => s.IsDefault))</MudSelectItem>
+                @foreach (var (guildId, name, count) in Sources)
+                {
+                    <MudSelectItem T="string" Value="@guildId">@name (@count)</MudSelectItem>
+                }
+            </MudSelect>
+        </MudStack>
+        @if (Instance.Session.HasNitro == false)
+        {
+            <MudSwitch T="bool" @bind-Value="_onlyPlayable" Color="Color.Primary">
+                Só os que tocam sem Nitro (padrão e do servidor da call atual)
+            </MudSwitch>
+        }
+
         <MudList T="string" SelectedValue="Instance.Options.SoundId" SelectedValueChanged="Select" Dense="true"
-                 Style="max-height: 260px; overflow-y: auto">
-            @foreach (var sound in Filtered)
+                 Style="max-height: 300px; overflow-y: auto">
+            @foreach (var group in Groups)
             {
-                <MudListItem T="string" Value="@sound.Id" Text="@Describe(sound)" />
+                <MudListSubheader>@group.Title</MudListSubheader>
+                @foreach (var sound in group.Sounds)
+                {
+                    var playable = CanPlayNow(sound);
+                    <MudListItem T="string" Value="@sound.Id" Text="@($"{sound.Emoji} {sound.Name}".Trim())"
+                                 SecondaryText="@(playable ? null : $"Sem Nitro, só numa call de {GuildName(sound.GuildId)}")"
+                                 Style="@(playable ? null : "opacity: 0.55")" />
+                }
             }
         </MudList>
-        <MudText Typo="Typo.caption" Color="Color.Secondary">
-            O som só toca quando você está numa call. Som de um servidor só toca em call de outro servidor com Nitro.
-        </MudText>
+        @if (!Groups.Any())
+        {
+            <MudText Typo="Typo.caption" Color="Color.Secondary">Nenhum som com esse filtro.</MudText>
+        }
+        <MudText Typo="Typo.caption" Color="Color.Secondary">@Hint</MudText>
     }
     @if (_error is not null)
     {
@@ -26,22 +54,59 @@
 </MudStack>
 
 @code {
+    private const string AllSources = "";
+    private const string DefaultSource = "0";
+
     [Parameter, EditorRequired]
     public SoundboardInstance Instance { get; set; } = default!;
 
     private IReadOnlyList<SoundboardSound> _sounds = [];
     private IReadOnlyList<Guild> _guilds = [];
     private string _search = string.Empty;
+    private string _source = AllSources;
+    private bool _onlyPlayable;
     private string? _error;
 
-    private IEnumerable<SoundboardSound> Filtered => string.IsNullOrWhiteSpace(_search)
-        ? _sounds
-        : _sounds.Where(s => s.Name.Contains(_search, StringComparison.OrdinalIgnoreCase));
+    private string? CallGuildId => Instance.Session.VoiceChannel?.GuildId;
+
+    private bool CanPlayNow(SoundboardSound sound) => sound.CanPlayIn(CallGuildId, Instance.Session.HasNitro);
+
+    private string GuildName(string? guildId) => _guilds.FirstOrDefault(g => g.Id == guildId)?.Name ?? "outro servidor";
+
+    private string Hint => Instance.Session.HasNitro switch
+    {
+        true => "O som só toca quando você está numa call. Com Nitro, som de qualquer servidor toca em qualquer call.",
+        false => "O som só toca quando você está numa call. Sua conta não tem Nitro: som de um servidor só toca numa call desse servidor.",
+        null => "O som só toca quando você está numa call. Som de um servidor só toca em call de outro servidor com Nitro.",
+    };
+
+    // Servidores que têm sons, com quantos, pelo nome.
+    private IEnumerable<(string GuildId, string Name, int Count)> Sources => _sounds
+        .Where(s => !s.IsDefault)
+        .GroupBy(s => s.GuildId!)
+        .Select(g => (g.Key, GuildName(g.Key), g.Count()))
+        .OrderBy(g => g.Item2, StringComparer.CurrentCultureIgnoreCase);
+
+    private IEnumerable<SoundboardSound> Filtered => _sounds
+        .Where(s => _source == AllSources || (_source == DefaultSource ? s.IsDefault : s.GuildId == _source))
+        .Where(s => !_onlyPlayable || CanPlayNow(s) || s.GuildId == _source) // escolheu o servidor: mostra os dele
+        .Where(s => string.IsNullOrWhiteSpace(_search) || s.Name.Contains(_search, StringComparison.OrdinalIgnoreCase));
+
+    // Primeiro o que toca agora: padrão, depois o servidor da call; o resto por nome do servidor.
+    private IEnumerable<(string Title, List<SoundboardSound> Sounds)> Groups => Filtered
+        .GroupBy(s => s.IsDefault ? DefaultSource : s.GuildId!)
+        .Select(g => (Key: g.Key, Title: g.Key == DefaultSource ? "Sons padrão do Discord"
+            : g.Key == CallGuildId ? $"{GuildName(g.Key)} (call atual)" : GuildName(g.Key), Sounds: g.ToList()))
+        .OrderBy(g => g.Key == DefaultSource ? 0 : g.Key == CallGuildId ? 1 : 2)
+        .ThenBy(g => g.Title, StringComparer.CurrentCultureIgnoreCase)
+        .Select(g => (g.Title, g.Sounds));
 
     protected override async Task OnInitializedAsync()
     {
         if (Instance.Session.State != DiscordState.Ready)
             return;
+        // Sem Nitro, começa mostrando só o que dá para tocar; a pessoa desliga se quiser ver tudo.
+        _onlyPlayable = Instance.Session.HasNitro == false;
         try
         {
             _sounds = await Instance.Session.GetSoundboardSoundsAsync();
@@ -51,15 +116,6 @@
         {
             _error = ex.Message;
         }
-    }
-
-    private string Describe(SoundboardSound sound)
-    {
-        var text = $"{sound.Emoji} {sound.Name}".Trim();
-        if (sound.IsDefault)
-            return text;
-        var guild = _guilds.FirstOrDefault(g => g.Id == sound.GuildId)?.Name ?? "outro servidor";
-        return $"{text}  ({guild})";
     }
 
     private Task Select(string? id)

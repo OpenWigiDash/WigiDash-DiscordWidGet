@@ -46,11 +46,16 @@ public sealed class IpcConnection : IAsyncDisposable
     /// payload do READY (com o usuário logado no Discord).
     /// </summary>
     /// <exception cref="DiscordNotRunningException">Nenhum pipe respondeu.</exception>
+    /// <exception cref="DiscordOtherUserException">
+    /// Só achou pipes de outro usuário do Windows (acesso negado). O pipe é global na máquina: com duas contas
+    /// logadas, o Discord que abriu primeiro fica com o discord-ipc-0, e a outra conta não pode usá-lo.
+    /// </exception>
     /// <exception cref="DiscordRpcException">O Discord fechou no handshake (ex.: client_id inválido).</exception>
     /// <param name="pipePrefix">Prefixo do pipe; os testes trocam para não cair no Discord de verdade.</param>
     public static async Task<(IpcConnection Connection, JsonElement Ready)> ConnectAsync(
         string clientId, CancellationToken cancellationToken, string pipePrefix = DefaultPipePrefix)
     {
+        var deniedByOtherUser = false;
         for (var i = 0; i < MaxPipes; i++)
         {
             var name = $"{pipePrefix}{i}";
@@ -61,6 +66,13 @@ public sealed class IpcConnection : IAsyncDisposable
             }
             catch (Exception ex) when (ex is TimeoutException or IOException)
             {
+                await pipe.DisposeAsync().ConfigureAwait(false);
+                continue;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Pipe de outra conta do Windows (o Discord dela): não é o nosso, tenta o próximo.
+                deniedByOtherUser = true;
                 await pipe.DisposeAsync().ConfigureAwait(false);
                 continue;
             }
@@ -84,6 +96,8 @@ public sealed class IpcConnection : IAsyncDisposable
             }
         }
 
+        if (deniedByOtherUser)
+            throw new DiscordOtherUserException();
         throw new DiscordNotRunningException();
     }
 
@@ -136,6 +150,9 @@ public sealed class IpcConnection : IAsyncDisposable
 
 /// <summary>Nenhum pipe do Discord respondeu: o app não está aberto.</summary>
 public sealed class DiscordNotRunningException() : Exception("O Discord não está aberto.");
+
+/// <summary>O único Discord aberto no PC é de outro usuário do Windows: o pipe dele nega acesso a esta conta.</summary>
+public sealed class DiscordOtherUserException() : Exception("O Discord aberto neste PC é de outro usuário do Windows.");
 
 /// <summary>Erro devolvido pelo Discord (evento ERROR ou fechamento com código).</summary>
 public sealed class DiscordRpcException(int code, string message) : Exception(message)

@@ -14,6 +14,8 @@ public enum DiscordState
     Connecting,
     /// <summary>Nenhum pipe discord-ipc respondeu.</summary>
     DiscordNotRunning,
+    /// <summary>Só há Discord aberto em outra conta do Windows; o pipe dele nega acesso a esta.</summary>
+    DiscordOtherUser,
     /// <summary>Conectado, mas sem token: falta a pessoa autorizar (tela de configurações ou toque no widget).</summary>
     NeedsAuthorization,
     /// <summary>Popup aberto no Discord, esperando o clique em Autorizar.</summary>
@@ -77,12 +79,34 @@ public sealed class DiscordSession
         _pipePrefix = pipePrefix;
     }
 
-    public static DiscordSession Shared { get; } = new(AccountStore.Default, TimeProvider.System);
+    /// <summary>
+    /// A do plugin. Segura a conexão por um tempo depois que o último widget sai: trocar de página no aparelho,
+    /// salvar as opções de um widget ou a tela passar para outra sessão do Windows recriam os widgets, e sem
+    /// essa folga cada vez virava uma reconexão (com "Conectando..." e o aviso de configurar a conta na tela).
+    /// </summary>
+    public static DiscordSession Shared { get; } = new(AccountStore.Default, TimeProvider.System)
+    {
+        ReleaseGrace = TimeSpan.FromSeconds(30),
+    };
+
+    /// <summary>Quanto a conexão continua aberta depois que o último <see cref="Acquire"/> é solto.</summary>
+    public TimeSpan ReleaseGrace { get; init; } = TimeSpan.Zero;
+
+    private ITimer? _releaseTimer;
 
     public DiscordState State { get; private set; } = DiscordState.Stopped;
 
     /// <summary>Detalhe do estado para mostrar (erro, motivo da recusa).</summary>
     public string? Message { get; private set; }
+
+    /// <summary>
+    /// O Discord recusou os scopes rpc.* para esta conta (invalid_scope): ela não é dona nem tester do app.
+    /// O caminho é a pessoa usar um app dela; a página do plugin abre o passo a passo.
+    /// </summary>
+    public bool NeedsOwnApp { get; private set; }
+
+    /// <summary>Está no app do plugin (o padrão), não num app da própria pessoa.</summary>
+    public bool UsesDefaultApp => _store.ClientId == AccountStore.DefaultClientId;
 
     /// <summary>Nome de quem está logado no Discord (do READY).</summary>
     public string? UserName { get; private set; }
@@ -91,6 +115,12 @@ public sealed class DiscordSession
 
     /// <summary>A call em que você está; <c>null</c> fora de call.</summary>
     public VoiceChannelInfo? VoiceChannel { get; private set; }
+
+    /// <summary>
+    /// A conta tem Nitro (premium_type do usuário no AUTHENTICATE ou no READY); <c>null</c> quando o Discord não
+    /// disse. Sem Nitro, som do soundboard de um servidor só toca em call desse servidor.
+    /// </summary>
+    public bool? HasNitro { get; private set; }
 
     /// <summary>Câmera ligada na call. <c>null</c> até o primeiro VIDEO_STATE_UPDATE.</summary>
     public bool? VideoActive { get; private set; }
@@ -130,7 +160,10 @@ public sealed class DiscordSession
     {
         lock (_lock)
         {
-            if (_leases++ == 0)
+            // Voltou alguém dentro da folga: a conexão que estava para fechar continua.
+            _releaseTimer?.Dispose();
+            _releaseTimer = null;
+            if (_leases++ == 0 && _runCts is null)
             {
                 _runCts = new CancellationTokenSource();
                 var token = _runCts.Token;
@@ -149,13 +182,32 @@ public sealed class DiscordSession
     {
         lock (_lock)
         {
-            if (--_leases == 0)
-            {
-                _runCts?.Cancel();
-                _runCts?.Dispose();
-                _runCts = null;
-            }
+            if (--_leases != 0)
+                return;
+            if (ReleaseGrace <= TimeSpan.Zero)
+                Stop();
+            else
+                _releaseTimer = _time.CreateTimer(_ => StopIfIdle(), null, ReleaseGrace, Timeout.InfiniteTimeSpan);
         }
+    }
+
+    private void StopIfIdle()
+    {
+        lock (_lock)
+        {
+            _releaseTimer?.Dispose();
+            _releaseTimer = null;
+            if (_leases == 0)
+                Stop();
+        }
+    }
+
+    // Chamado com _lock.
+    private void Stop()
+    {
+        _runCts?.Cancel();
+        _runCts?.Dispose();
+        _runCts = null;
     }
 
     /// <summary>Pede o popup de autorização no Discord (botão na tela de configurações ou toque no widget).</summary>
@@ -175,6 +227,8 @@ public sealed class DiscordSession
         if (clientId.Length == 0 || clientId == _store.ClientId)
             return;
         _store.ClientId = clientId;
+        NeedsOwnApp = false;
+        Message = null;
         Reconnect();
     }
 
@@ -608,6 +662,11 @@ public sealed class DiscordSession
                 SetState(DiscordState.DiscordNotRunning);
                 retry = NotRunningRetry;
             }
+            catch (DiscordOtherUserException)
+            {
+                SetState(DiscordState.DiscordOtherUser);
+                retry = NotRunningRetry;
+            }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Discord: falha na sessão");
@@ -677,7 +736,8 @@ public sealed class DiscordSession
 
             try
             {
-                await DiscordAuth.AuthenticateAsync(rpc, token, ct).ConfigureAwait(false);
+                var auth = await DiscordAuth.AuthenticateAsync(rpc, token, ct).ConfigureAwait(false);
+                HasNitro = ReadNitro(auth) ?? ReadNitro(rpc.Ready);
                 return;
             }
             catch (DiscordRpcException ex)
@@ -710,16 +770,30 @@ public sealed class DiscordSession
             {
                 var token = await DiscordAuth.AuthorizeAsync(rpc, clientId, _time, ct).ConfigureAwait(false);
                 _store.SaveToken(token);
+                NeedsOwnApp = false;
                 _logger.LogInformation("Discord: autorizado (scopes: {Scope})", token.Scope);
                 return token;
             }
             catch (Exception ex) when (ex is DiscordRpcException or DiscordAuthException or TimeoutException)
             {
                 _logger.LogWarning("Discord: autorização não concluída: {Message}", ex.Message);
-                Message = ex is TimeoutException ? "Ninguém clicou em Autorizar a tempo." : ex.Message;
+                NeedsOwnApp = IsInvalidScope(ex);
+                Message = ex is TimeoutException ? "Ninguém clicou em Autorizar a tempo."
+                    : NeedsOwnApp ? InvalidScopeMessage(UsesDefaultApp)
+                    : ex.Message;
             }
         }
     }
+
+    // "OAuth2 Error: invalid_scope: The requested scope is invalid, unknown, or malformed."
+    private static bool IsInvalidScope(Exception ex) =>
+        ex is DiscordRpcException && ex.Message.Contains("invalid_scope", StringComparison.OrdinalIgnoreCase);
+
+    internal static string InvalidScopeMessage(bool defaultApp) => defaultApp
+        ? "O Discord só libera o controle de voz do app do plugin para quem foi convidado para ele. " +
+          "Crie o seu app no Discord (passo a passo em \"App do Developer Portal\", logo abaixo): leva uns 2 minutos."
+        : "Esta conta do Discord não é dona nem tester deste app. Use um app criado nesta conta " +
+          "(passo a passo logo abaixo) ou peça ao dono para te adicionar em App Testers.";
 
     private async Task<DiscordToken?> TryRefreshAsync(string clientId, DiscordToken token, CancellationToken ct)
     {
@@ -809,6 +883,14 @@ public sealed class DiscordSession
             _logger.LogWarning(ex, "Discord: erro avisando os widgets");
         }
     }
+
+    // premium_type: 0 sem Nitro; 1, 2 e 3 são os tipos de Nitro.
+    internal static bool? ReadNitro(JsonElement data) =>
+        data.ValueKind == JsonValueKind.Object && data.TryGetProperty("user", out var user)
+        && user.ValueKind == JsonValueKind.Object && user.TryGetProperty("premium_type", out var premium)
+        && premium.ValueKind == JsonValueKind.Number
+            ? premium.GetInt32() != 0
+            : null;
 
     private static string? ReadUserName(JsonElement ready)
     {

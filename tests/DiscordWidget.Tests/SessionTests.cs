@@ -76,6 +76,81 @@ public sealed class SessionTests : IDisposable
         Assert.True((bool)set["args"]!["mute"]!);
     }
 
+    [Theory]
+    [InlineData("""{"user":{"premium_type":0}}""", false)]
+    [InlineData("""{"user":{"premium_type":2}}""", true)]
+    [InlineData("""{"user":{"username":"x"}}""", null)]
+    public void Nitro_vem_do_premium_type(string json, bool? expected)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal(expected, DiscordSession.ReadNitro(doc.RootElement));
+    }
+
+    [Fact]
+    public void Sem_Nitro_som_de_servidor_so_toca_na_call_dele()
+    {
+        var padrao = new SoundboardSound("1", "Quack", "0", null);
+        var doServidor = new SoundboardSound("2", "Grito", "g1", null);
+
+        Assert.True(padrao.CanPlayIn("g2", hasNitro: false));
+        Assert.True(doServidor.CanPlayIn("g1", hasNitro: false));
+        Assert.False(doServidor.CanPlayIn("g2", hasNitro: false));
+        Assert.False(doServidor.CanPlayIn(null, hasNitro: false));
+        Assert.True(doServidor.CanPlayIn("g2", hasNitro: true));
+        Assert.True(doServidor.CanPlayIn("g2", hasNitro: null));
+    }
+
+    [Fact]
+    public async Task Soltar_e_pegar_de_novo_dentro_da_folga_nao_reconecta()
+    {
+        await using var discord = new FakeDiscord();
+        discord.Handler = (cmd, _) => cmd == "GET_VOICE_SETTINGS" ? Json.VoiceSettings(mute: false) : new JsonObject();
+        var session = new DiscordSession(NewStore(ValidToken()), TimeProvider.System, discord.Prefix)
+        {
+            ReleaseGrace = TimeSpan.FromSeconds(2),
+        };
+
+        var first = session.Acquire();
+        await FakeDiscord.WaitUntilAsync(() => session.State == DiscordState.Ready);
+        var states = new List<DiscordState>();
+        session.Changed += () => { lock (states) states.Add(session.State); };
+
+        // O widget foi recriado (troca de página, opções salvas): solta e pega de novo na hora.
+        first.Dispose();
+        using (session.Acquire())
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            Assert.Equal(DiscordState.Ready, session.State);
+            lock (states)
+                Assert.DoesNotContain(states, s => s != DiscordState.Ready);
+        }
+
+        // Sem ninguém depois da folga, fecha.
+        await FakeDiscord.WaitUntilAsync(() => session.State == DiscordState.Stopped, 10000);
+    }
+
+    [Fact]
+    public async Task Invalid_scope_pede_um_app_proprio_e_trocar_o_app_limpa_o_aviso()
+    {
+        await using var discord = new FakeDiscord();
+        discord.Handler = (cmd, _) => cmd == "AUTHORIZE"
+            ? throw new FakeError(5000, "OAuth2 Error: invalid_scope: The requested scope is invalid, unknown, or malformed.")
+            : new JsonObject();
+        var session = new DiscordSession(NewStore(), TimeProvider.System, discord.Prefix);
+        using var lease = session.Acquire();
+
+        await FakeDiscord.WaitUntilAsync(() => session.State == DiscordState.NeedsAuthorization);
+        Assert.True(session.UsesDefaultApp);
+        session.RequestAuthorization();
+
+        await FakeDiscord.WaitUntilAsync(() => session.NeedsOwnApp);
+        Assert.Equal(DiscordSession.InvalidScopeMessage(defaultApp: true), session.Message);
+
+        session.SetClientId("123456789012345678");
+        Assert.False(session.NeedsOwnApp);
+        Assert.False(session.UsesDefaultApp);
+    }
+
     [Fact]
     public async Task Sem_token_espera_o_pedido_e_manda_AUTHORIZE_com_PKCE_e_os_10_scopes()
     {
